@@ -22,8 +22,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -52,7 +50,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
@@ -68,7 +65,6 @@ import com.kutv.data.VodItem
 import com.kutv.ui.components.EmptyBox
 import com.kutv.ui.components.ErrorBox
 import com.kutv.ui.components.LoadingBox
-import com.kutv.ui.components.NetworkImage
 import com.kutv.ui.components.TvButton
 import com.kutv.ui.components.TvFocusable
 import com.kutv.ui.components.TvGridFocus
@@ -85,7 +81,6 @@ import com.kutv.ui.theme.KuTvShapes
  * 与 ubox 的差异点:
  *  - 顶栏以「搜索胶囊」为主入口 (区别于图标排);
  *  - 手机/TV 筛选统一默认收起, 由工具栏展开;
- *  - 网格上方有「热门榜单」横滑位 (带名次角标), 仅手机/平板展示;
  *  - 频道 Tab 使用下划线指示条.
  * 点击条目按片名搜索采集站.
  */
@@ -117,9 +112,8 @@ fun LibraryScreen(
     val density = LocalDensity.current
     val spacing = if (tv) 16.dp else 8.dp
     val thresholdPx = with(density) { 200.dp.toPx() }
-    // 头部条目数: 频道 Tab + 工具栏 (+ 筛选面板) (+ 手机榜单位).
-    val hasFeatured = !tv && items.isNotEmpty()
-    val headerCount = 2 + (if (filtersExpanded) 1 else 0) + (if (hasFeatured) 1 else 0)
+    // 头部条目数: 频道 Tab + 工具栏 (+ 筛选面板).
+    val headerCount = 2 + (if (filtersExpanded) 1 else 0)
 
     LaunchedEffect(channel, sort, genre, region, year) {
         if (gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0) {
@@ -198,12 +192,6 @@ fun LibraryScreen(
                     )
                 }
             }
-            if (hasFeatured) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    FeaturedRail(items = items, onOpenSearch = onOpenSearch)
-                }
-            }
-
             when {
                 loading && items.isEmpty() -> item(span = { GridItemSpan(maxLineSpan) }) {
                     Box(Modifier.fillMaxWidth().height(320.dp)) { LoadingBox() }
@@ -364,104 +352,6 @@ private fun HomeIcon(icon: ImageVector, label: String, onClick: () -> Unit) {
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(18.dp),
         )
-    }
-}
-
-/** 热门榜单横滑位: 名次角标 + 海报的榜单卡, 与下方普通网格区分. */
-@Composable
-private fun FeaturedRail(items: List<VodItem>, onOpenSearch: (String) -> Unit) {
-    Column {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(width = 3.dp, height = 14.dp)
-                    .background(KuTvColors.accent(), KuTvShapes.Chip),
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = "热门榜单",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = "TOP ${minOf(items.size, 12)}",
-                style = MaterialTheme.typography.labelSmall,
-                color = KuTvColors.accent(),
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-        Spacer(Modifier.height(8.dp))
-        val featured = items.take(12)
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
-        ) {
-            itemsIndexed(featured) { idx, item ->
-                RankCard(rank = idx + 1, item = item, onClick = { onOpenSearch(item.name) })
-            }
-        }
-    }
-}
-
-@Composable
-private fun RankCard(rank: Int, item: VodItem, onClick: () -> Unit) {
-    val accent = KuTvColors.accent()
-    TvFocusable(radius = 12.dp, onTap = onClick, modifier = Modifier.width(116.dp)) {
-        Column {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(156.dp)
-                    .clip(KuTvShapes.Poster)
-                    .border(
-                        1.dp,
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                        KuTvShapes.Poster,
-                    ),
-            ) {
-                NetworkImage(url = item.cover, modifier = Modifier.fillMaxSize())
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .height(44.dp)
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color.Transparent,
-                                1f to Color.Black.copy(alpha = 0.65f),
-                            ),
-                        ),
-                )
-                Text(
-                    text = item.name,
-                    color = Color.White,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                )
-                // 名次徽章: 亮底黑字圆形, 呼应品牌 K 徽章.
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(6.dp)
-                        .size(24.dp)
-                        .background(accent, RoundedCornerShape(50)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = rank.toString(),
-                        color = Color.Black,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp,
-                    )
-                }
-            }
-        }
     }
 }
 
