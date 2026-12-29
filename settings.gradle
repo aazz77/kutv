@@ -18,18 +18,21 @@ plugins {
     id "org.jetbrains.kotlin.plugin.compose" version "2.2.20" apply false
 }
 
-dependencyResolutionManagement {
-    repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS
-    repositories {
-        // JitPack 放最前, 避免镜像先命中同名 POM 却缺少 AAR (弹幕库来自 JitPack)
-        maven { url "https://jitpack.io" }
-        if (System.getenv("KUTV_CN_MIRRORS") == "1") {
-            maven { url "https://mirrors.tencent.com/nexus/repository/maven-public/" }
+repositories {
+    // DanmakuFlameMaster 只发布在 JCenter, 固定从阿里云 JCenter 镜像拉取
+    exclusiveContent {
+        forRepository {
             maven { url "https://maven.aliyun.com/repository/jcenter" }
         }
-        google()
-        mavenCentral()
+        filter { includeGroup "com.github.ctiao" }
     }
+    maven { url "https://jitpack.io" }
+    if (System.getenv("KUTV_CN_MIRRORS") == "1") {
+        maven { url "https://mirrors.tencent.com/nexus/repository/maven-public/" }
+        maven { url "https://maven.aliyun.com/repository/jcenter" }
+    }
+    google()
+    mavenCentral()
 }
 
 include ":app"
