@@ -1,0 +1,122 @@
+name: KuTV Universal Release
+
+# 手动触发, 或推送 v* tag 时自动构建并发布 release.
+# 产物为单个 universal release APK, 同时包含 arm64-v8a / armeabi-v7a / x86 / x86_64.
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: '版本号 (可选, 如 1.0.0; 留空则用 build.gradle 默认值)'
+        required: false
+        type: string
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-universal:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # tag v1.0.0 -> versionName "1.0.0", versionCode 100 (沿用 ubox 规则)
+      - name: Resolve version
+        env:
+          INPUT_VERSION: ${{ inputs.version_name }}
+        run: |
+          VERSION_NAME=""
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION_NAME="${GITHUB_REF_NAME#v}"
+          elif [ -n "$INPUT_VERSION" ]; then
+            VERSION_NAME="$INPUT_VERSION"
+          fi
+          if [ -n "$VERSION_NAME" ]; then
+            VERSION_CODE="$(printf '%s' "$VERSION_NAME" | tr -cd '0-9' | sed 's/^0*//')"
+            VERSION_CODE="${VERSION_CODE:-1}"
+            echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+            echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          else
+            echo "VERSION_NAME=1.0.0" >> "$GITHUB_ENV"
+            echo "VERSION_CODE=1" >> "$GITHUB_ENV"
+          fi
+          echo "version=$VERSION_NAME code=$VERSION_CODE"
+
+      # 正式签名 keystore (可选 secrets, 与 ubox 一致).
+      # RELEASE_KEYSTORE_BASE64 = base64 -w0 release.keystore 的结果.
+      # 未配置时不生成文件, build.gradle 自动回退 debug keystore, release 仍可安装.
+      - name: Decode keystore
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > release.keystore
+            echo "RELEASE_STORE_FILE=$GITHUB_WORKSPACE/release.keystore" >> "$GITHUB_ENV"
+            echo "Using signed release keystore"
+          else
+            echo "RELEASE_KEYSTORE_BASE64 not set; fallback to debug keystore"
+          fi
+
+      - name: Build universal release APK
+        env:
+          KUTV_ABI_FILTERS: arm64-v8a,armeabi-v7a,x86,x86_64
+          KUTV_VERSION_NAME: ${{ env.VERSION_NAME }}
+          KUTV_VERSION_CODE: ${{ env.VERSION_CODE }}
+          RELEASE_STORE_FILE: ${{ env.RELEASE_STORE_FILE }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Remove keystore
+        if: always()
+        run: rm -f release.keystore
+
+      # 校验四个 ABI 与签名状态; 产物异常直接让 workflow 失败.
+      - name: Verify APK
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            unzip -Z1 "$APK" | grep -q "^lib/$abi/" || { echo "Missing ABI: $abi"; exit 1; }
+          done
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          SIGNER="$(command -v apksigner || find "$SDK_ROOT/build-tools" -name apksigner 2>/dev/null | sort -V | tail -1)"
+          if [ -n "$SIGNER" ]; then
+            "$SIGNER" verify --print-certs "$APK"
+          fi
+
+      - name: Collect APK
+        run: |
+          mkdir -p out
+          cp app/build/outputs/apk/release/app-release.apk "out/KuTV-universal-${VERSION_NAME}.apk"
+          ls -lh out/
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: KuTV-universal-${{ env.VERSION_NAME }}
+          path: out/*.apk
+          if-no-files-found: error
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: KuTV ${{ github.ref_name }}
+          files: out/*.apk

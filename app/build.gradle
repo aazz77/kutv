@@ -1,0 +1,124 @@
+plugins {
+    id "com.android.application"
+    id "org.jetbrains.kotlin.android"
+    id "org.jetbrains.kotlin.plugin.compose"
+}
+
+// ---------------------------------------------------------------- ABI 选择
+// 默认打 universal 包 (四个 ABI 全带: arm64-v8a / armeabi-v7a / x86 / x86_64),
+// 可直接用于真机、老设备与 x86 模拟器.
+// 需要单架构包时通过环境变量覆盖 (兼容 ubox 的 NOVA_ABI_FILTERS):
+//   KUTV_ABI_FILTERS=arm64-v8a ./gradlew assembleRelease
+def supportedAbis = ["arm64-v8a", "armeabi-v7a", "x86", "x86_64"]
+def abiEnv = System.getenv("KUTV_ABI_FILTERS") ?: System.getenv("NOVA_ABI_FILTERS") ?: supportedAbis.join(",")
+def abiList = abiEnv.split(",").collect { it.trim() }.findAll { !it.isEmpty() }
+def unknownAbis = abiList.findAll { !supportedAbis.contains(it) }
+if (abiList.isEmpty() || !unknownAbis.isEmpty()) {
+    throw new GradleException("KUTV_ABI_FILTERS 不支持: ${unknownAbis ?: abiList}, 可选: ${supportedAbis}")
+}
+
+// CI 可通过环境变量覆盖版本号 (GitHub Actions 从 tag 注入), 本地保持默认值.
+def envVersionName = System.getenv("KUTV_VERSION_NAME")
+def envVersionCode = System.getenv("KUTV_VERSION_CODE")
+def versionCodeValue = envVersionCode ? envVersionCode.toInteger() : 1
+def versionNameValue = envVersionName ?: "1.0.0"
+
+// 正式签名 keystore 由 CI secrets 注入; 文件不存在或为空时回退 debug keystore.
+def envStorePath = System.getenv("RELEASE_STORE_FILE")
+def hasReleaseStore = envStorePath != null && !envStorePath.isEmpty() &&
+        file(envStorePath).exists() && file(envStorePath).length() > 0
+
+android {
+    namespace = "com.kutv"
+    compileSdk = 36
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = JavaVersion.VERSION_17
+    }
+
+    defaultConfig {
+        applicationId = "com.kutv"
+        minSdk = 24
+        targetSdk = 35
+        versionCode = versionCodeValue
+        versionName = versionNameValue
+        ndk {
+            abiFilters abiList as String[]
+        }
+    }
+
+    signingConfigs {
+        release {
+            enableV2Signing = true
+            enableV3Signing = true
+            if (hasReleaseStore) {
+                storeFile file(envStorePath)
+                storePassword System.getenv("RELEASE_STORE_PASSWORD")
+                keyAlias System.getenv("RELEASE_KEY_ALIAS")
+                keyPassword System.getenv("RELEASE_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled = true
+            shrinkResources = true
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
+            // 签名优先级: 正式 keystore (CI secrets) > debug keystore (未配 secret 也能出可安装包)
+            signingConfig = hasReleaseStore ? signingConfigs.release : signingConfigs.debug
+        }
+        debug {
+            minifyEnabled = false
+        }
+    }
+
+    buildFeatures {
+        compose = true
+    }
+
+    packaging {
+        resources {
+            excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+        }
+    }
+}
+
+dependencies {
+    implementation "androidx.core:core-ktx:1.13.1"
+    implementation "androidx.activity:activity-compose:1.9.3"
+    implementation "androidx.lifecycle:lifecycle-runtime-ktx:2.8.7"
+    implementation "androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7"
+    implementation "androidx.lifecycle:lifecycle-runtime-compose:2.8.7"
+
+    def composeBom = platform("androidx.compose:compose-bom:2026.05.00")
+    implementation composeBom
+    implementation "androidx.compose.ui:ui"
+    implementation "androidx.compose.ui:ui-graphics"
+    implementation "androidx.compose.material3:material3"
+    implementation "androidx.compose.material:material-icons-extended"
+    implementation "androidx.tv:tv-material:1.1.0"
+
+    // ExoPlayer (media3) 硬解播放内核
+    implementation "androidx.media3:media3-exoplayer:1.11.1"
+    implementation "androidx.media3:media3-common:1.11.1"
+    implementation "androidx.media3:media3-exoplayer-hls:1.11.1"
+    implementation "androidx.media3:media3-datasource-okhttp:1.11.1"
+    implementation "androidx.media3:media3-transformer:1.11.1"
+
+    implementation "androidx.collection:collection:1.4.0"
+
+    // 弹幕渲染 (DanmakuFlameMaster) + JitPack 弹幕抓取库 (AGPL-3.0)
+    implementation "com.github.ctiao:DanmakuFlameMaster:0.9.25"
+    implementation "com.github.aazz77.danmaku-kotlin:danmaku:v1.0.0"
+    implementation "com.squareup.okhttp3:okhttp:4.12.0"
+    implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0"
+
+    testImplementation "junit:junit:4.13.2"
+    testImplementation "org.json:json:20240303"
+}
